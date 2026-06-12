@@ -37,9 +37,19 @@ class AzureTTSManager: ObservableObject {
     
     // Make init private to enforce singleton pattern
     private init() {
-        self.apiKey = "BcZtnvJFdIxg9rexNdQUwOQYFay9YaGZMPUkBKPfgtE8VBEbQIgJJQQJ99BCACBsN54XJ3w3AAAYACOGpSuV"
-        self.region = "canadacentral"
+        // Read Azure Speech credentials from Info.plist (populated from
+        // Secrets.plist / build settings). No secret is stored in source.
+        // If no key is supplied, the synthesizer simply no-ops.
+        let infoKey = Bundle.main.object(forInfoDictionaryKey: "AzureSpeechKey") as? String
+        let infoRegion = Bundle.main.object(forInfoDictionaryKey: "AzureSpeechRegion") as? String
+
+        self.apiKey = infoKey ?? ""
+        self.region = (infoRegion?.isEmpty == false) ? infoRegion! : "canadacentral"
         self.baseURL = "https://\(region).tts.speech.microsoft.com/cognitiveservices/v1"
+
+        if self.apiKey.isEmpty {
+            print("AzureTTSManager: No AzureSpeechKey configured in Info.plist. TTS will be disabled.")
+        }
         
         NotificationCenter.default.addObserver(
             self,
@@ -122,6 +132,12 @@ class AzureTTSManager: ObservableObject {
     }
     
     private func requestSpeech(text: String, voice: String, cacheKey: String, completion: @escaping () -> Void) {
+        guard !apiKey.isEmpty else {
+            print("AzureTTSManager: Skipping TTS request - no AzureSpeechKey configured.")
+            DispatchQueue.main.async { completion() }
+            return
+        }
+
         guard let url = URL(string: baseURL) else {
             print("AzureTTSManager: Invalid Azure TTS URL")
             DispatchQueue.main.async { completion() }

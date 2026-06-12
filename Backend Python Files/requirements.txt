@@ -1,0 +1,17 @@
+# Spectra backend dependencies.
+# Versions are intentionally left unpinned (this was a student/research project
+# with no original lockfile). Pin versions before relying on this in any
+# reproducible or production setting.
+fastapi
+uvicorn
+ultralytics
+mediapipe
+transformers
+sentence-transformers
+easyocr
+gTTS
+openai
+python-dotenv
+opencv-python
+pillow
+numpy
