@@ -8,7 +8,15 @@
     <string>We need microphone access for voice commands.</string>
     <key>NSCameraUsageDescription</key>
     <string>We need camera access to assist you.</string>
-    
+
+    <!-- Azure Speech (neural TTS) credentials. Leave empty here and supply
+         real values via Secrets.plist / build configuration. With no key,
+         text-to-speech is disabled. Never commit a real key. -->
+    <key>AzureSpeechKey</key>
+    <string></string>
+    <key>AzureSpeechRegion</key>
+    <string>canadacentral</string>
+
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
