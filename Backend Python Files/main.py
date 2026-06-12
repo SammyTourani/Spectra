@@ -13,7 +13,6 @@ import mediapipe as mp
 from transformers import pipeline
 from PIL import Image
 import numpy as np
-import math
 import easyocr
 from gtts import gTTS
 import os
@@ -25,6 +24,17 @@ import cv2
 import io
 import traceback
 import time # Added for unique filenames
+
+# Pure guidance/geometry helpers (no heavy deps) — see spectra_guidance.py
+from spectra_guidance import (
+    DIRECTIONS,
+    direction_index,
+    pixel_distance,
+    guidance_message,
+    assemble_ocr_text,
+    extract_object_query,
+    should_skip_tts,
+)
 
 # --- Model Configurations ---
 print("Loading models...")
@@ -80,10 +90,10 @@ def perform_ocr_and_speak(image: Image.Image, language='en') -> str:
         # Perform OCR
         result = ocr_reader.readtext(image_np_bgr)
 
-        # Extract text
-        extracted_text = " ".join([text[1] for text in result])
-        if not extracted_text:
-            return "No text found in the image."
+        # Extract text (pure assembly lives in spectra_guidance)
+        extracted_text = assemble_ocr_text(result)
+        if extracted_text == "No text found in the image.":
+            return extracted_text
         print("OCR Result:", extracted_text)
         return extracted_text
     except Exception as e:
@@ -131,7 +141,7 @@ def analyze_image_with_gpt(image: Image.Image, api_key: str) -> str:
 
 def text_to_speech(text: str) -> str | None:
     """Converts text to speech using gTTS and returns base64 encoded audio."""
-    if not text or text.startswith("Error"):
+    if should_skip_tts(text):
         print("Skipping TTS for empty or error text.")
         return None
     try:
@@ -156,8 +166,7 @@ def hand_to_object_finder(image: Image.Image, query_text: str) -> str:
     try:
         query_embedding = sentance_model.encode(query_text, convert_to_tensor=True)
         target_object_name = '' # Store the name identified by sentence transformer
-        directions = ["directly right", "up and right", "directly up", "up and left",
-                      "directly left", "down and left", "directly down", "down and right"]
+        directions = DIRECTIONS  # spoken direction labels (defined in spectra_guidance)
 
         # Convert PIL image to NumPy array (in BGR format for OpenCV)
         image_np = np.array(image)
@@ -221,27 +230,10 @@ def hand_to_object_finder(image: Image.Image, query_text: str) -> str:
         hand_x = min(max(0, int(wrist_landmark.x * image_width)), image_width - 1)
         hand_y = min(max(0, int(wrist_landmark.y * image_height)), image_height - 1)
 
-        # Calculate direction vector
-        dx = object_center_x - hand_x
-        dy = object_center_y - hand_y # Y is typically inverted in image coordinates (0 at top)
-
-        # Calculate angle (adjusting for typical image coordinate system)
-        angle_radians = math.atan2(-dy, dx) # Negate dy for standard angle calculation
-
-        # Normalize angle to 0 to 2*pi
-        # angle_normalized = (angle_radians + 2 * math.pi) % (2 * math.pi)
-
-        # Determine direction index (adjusting segments)
-        # Angle ranges (approx): Right(> -pi/8, <= pi/8), UR(> pi/8, <= 3pi/8), etc.
-        angle_segment = math.pi / 4 # 45 degrees
-        angle_index = round(angle_radians / angle_segment) % 8
-        # Map index: 0:R, 1:UR, 2:U, 3:UL, 4:L, 5:DL, 6:D, 7:DR --> becomes -4: L, -3: DL, etc.
-        # Correct mapping based on angle ranges and desired output:
-        # Example: angle_radians = 0 (Right) -> angle_index = 0 -> directions[0]
-        # Example: angle_radians = pi/2 (Up) -> angle_index = 2 -> directions[2]
-        # Example: angle_radians = pi (Left) -> angle_index = 4 -> directions[4]
-        # Example: angle_radians = -pi/2 (Down) -> angle_index = -2 -> maps to 6 -> directions[6]
-        final_angle_index = (int(angle_index) + 8) % 8 # Ensure index is 0-7
+        # Quantize the hand->object vector into one of 8 spoken directions.
+        # Pure geometry lives in spectra_guidance (image y grows downward, so the
+        # vertical delta is negated there to map "higher in frame" -> "up").
+        final_angle_index = direction_index(object_center_x, object_center_y, hand_x, hand_y)
 
         # Depth comparison
         # Ensure depth map coordinates are valid
@@ -249,29 +241,22 @@ def hand_to_object_finder(image: Image.Image, query_text: str) -> str:
         hand_depth = depth_map[hand_y, hand_x]
         depth_difference = abs(float(hand_depth) - float(object_depth))
 
-        # Calculate distance in pixels
-        pixel_distance = math.sqrt(dx**2 + dy**2)
+        # Calculate distance in pixels (pure helper in spectra_guidance)
+        pixel_dist = pixel_distance(object_center_x, object_center_y, hand_x, hand_y)
 
         print(f"Object='{target_object_name}' Center=({object_center_x},{object_center_y}) Depth={object_depth:.2f}")
         print(f"Hand Wrist=({hand_x},{hand_y}) Depth={hand_depth:.2f}")
-        print(f"Pixel Dist={pixel_distance:.1f} Depth Diff={depth_difference:.2f} Angle={math.degrees(angle_radians):.1f} Rad={angle_radians:.2f} Index={final_angle_index}")
+        print(f"Pixel Dist={pixel_dist:.1f} Depth Diff={depth_difference:.2f} Index={final_angle_index}")
 
-        # Refined Logic (adjust thresholds based on testing depth_map values)
-        # NOTE: Depth values from 'depth-anything' are relative, not metric. Thresholds need tuning.
-        # High depth value usually means closer.
-        depth_threshold_far = 80 # Tune this - difference indicating significant distance apart
-        depth_threshold_near = 30 # Tune this - difference indicating similar depth
-        pixel_distance_threshold_reach = 150 # Tune this
-
-        if depth_difference >= depth_threshold_far and float(hand_depth) < float(object_depth) : # Hand depth < object depth = hand is further
-             # Check if the object is significantly further than the hand
-             direction_to_move = "forward" # Or adjust based on relative depth
-             return f"Move your hand {direction_to_move} towards the {target_object_name}, which is {directions[final_angle_index]} of your hand."
-        elif depth_difference <= depth_threshold_near and pixel_distance <= pixel_distance_threshold_reach:
-             return f"The {target_object_name} is within reach, {directions[final_angle_index]} of your hand."
-        else:
-            # Default direction instruction
-            return f"The {target_object_name} is {directions[final_angle_index]} of your hand."
+        # Compose the spoken guidance phrase (depth/distance bucketing in
+        # spectra_guidance.guidance_message; depth values are relative, not metric).
+        return guidance_message(
+            target_object_name,
+            directions[final_angle_index],
+            hand_depth,
+            object_depth,
+            pixel_dist,
+        )
 
     except Exception as e:
         print(f"Error in hand_to_object_finder: {e}")
@@ -365,11 +350,8 @@ async def process_request(query: str = Form(...), file: UploadFile | None = File
                  results_text = analyze_image_with_gpt(image, api_key)
         elif intent == prompts[2]: # Identify object location
             # Extract potential object name from the query for better matching
-            # Basic extraction: assume the object is the last part of the query
-            # More robust NLP could be used here.
-            object_query = query.replace("Identify object location", "").replace("find the", "").replace("where is the", "").strip()
-            if not object_query:
-                object_query = query # Fallback if simple extraction fails
+            # (pure helper in spectra_guidance; falls back to the full query).
+            object_query = extract_object_query(query)
             print(f"Object query for hand_to_object_finder: '{object_query}'")
             results_text = hand_to_object_finder(image, object_query)
         else: # Other / Fallback

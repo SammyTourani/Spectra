@@ -1,5 +1,7 @@
 # Spectra
 
+![CI](https://github.com/SammyTourani/Spectra/actions/workflows/ci.yml/badge.svg)
+
 Spectra is an iOS accessibility assistant for people who are blind or have low
 vision. The user points their iPhone at a scene, speaks a request, and the app
 speaks back an answer: what objects are around, where a specific object is
@@ -89,6 +91,22 @@ These are the features actually implemented in the code:
    ```
    A GPU/`mps` device is expected for the depth model (the backend was
    developed on Apple Silicon).
+
+#### Backend tests
+
+The pure guidance/geometry logic (hand-to-object direction, depth/distance
+bucketing, OCR text assembly, query parsing) lives in
+`Backend Python Files/spectra_guidance.py` with no heavy dependencies, so it can
+be linted and tested without the CV/ML stack, a GPU, or any network access:
+
+```bash
+cd "Backend Python Files"
+pip install ruff pytest
+ruff check .
+pytest -q
+```
+
+This is exactly what the `CI` workflow runs on every push and pull request.
 
 ### iOS client
 
