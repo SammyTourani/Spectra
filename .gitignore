@@ -27,6 +27,8 @@ Secrets.plist
 Backend Python Files/__pycache__/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 
 # Environment files
 .env

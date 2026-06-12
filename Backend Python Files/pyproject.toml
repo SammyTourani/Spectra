@@ -1,0 +1,16 @@
+[tool.pytest.ini_options]
+# The backend lives in this directory (which contains a space). Add it to
+# sys.path so tests can `import spectra_guidance` without an installed package.
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+# Only lint the dependency-free, CI-testable Python. main.py and the standalone
+# scripts pull in torch/ultralytics/mediapipe/opencv at import time and are not
+# linted here.
+include = ["spectra_guidance.py", "tests/**/*.py"]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
